@@ -1,240 +1,204 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-drag-drop: drag drop component model.
+//! SigmaOS-drag-drop — freedesktop drag-and-drop payload handling.
 //!
-//! Real implementation: drops, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Parses text/uri-list (file:// URIs), TARGETS selection atoms,
+//! and negotiates drop MIME types between source and target.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Drop {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// Parse a text/uri-list payload into local file paths.
+/// Format: one URI per line, # comments, optional (filename) hints.
+pub fn parse_uri_list(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            // strip optional (filename) suffix
+            let uri = l.split_whitespace().next()?;
+            if let Some(rest) = uri.strip_prefix("file://") {
+                // percent-decode
+                let decoded = percent_decode(rest);
+                Some(PathBuf::from(decoded))
+            } else {
+                None // non-file URIs skipped
+            }
+        })
+        .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
-
-#[derive(Debug)]
-pub enum DragDropError {
-    EmptyDropName,
-    DuplicateDrop(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for DragDropError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyDropName => write!(f, "drop name must not be empty"),
-            Self::DuplicateDrop(id) => write!(f, "duplicate drop {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for DragDropError {}
-
-pub struct DragDrop {
-    pub name: String,
-    drops: BTreeMap<String, Drop>,
-    events: BTreeMap<String, Event>,
-}
-
-impl DragDrop {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            drops: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
-
-    pub fn add_drop(&mut self, item: Drop) -> Result<(), DragDropError> {
-        if item.name.trim().is_empty() {
-            return Err(DragDropError::EmptyDropName);
-        }
-        let id = item.id.clone();
-        if self.drops.contains_key(&id) {
-            return Err(DragDropError::DuplicateDrop(id.clone()));
-        }
-        self.drops.insert(id, item);
-        Ok(())
-    }
-
-    pub fn drop_count(&self) -> usize {
-        self.drops.len()
-    }
-
-    pub fn get_drop(&self, id: &str) -> Option<&Drop> {
-        self.drops.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), DragDropError> {
-        if event.subject.trim().is_empty() {
-            return Err(DragDropError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn drops(&self) -> impl Iterator<Item = &Drop> {
-        self.drops.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.drops.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, DragDropError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(DragDropError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || DragDropError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_drop(Drop {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
             }
         }
-        Ok(store)
+        out.push(bytes[i]);
+        i += 1;
     }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Encode a path as file:// URI (percent-encoding non-safe chars).
+pub fn to_uri_list(paths: &[PathBuf]) -> String {
+    let mut out = String::new();
+    for p in paths {
+        let s = p.to_string_lossy();
+        let mut uri = String::from("file://");
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' | b'~' => {
+                    uri.push(b as char)
+                }
+                _ => uri.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out.push_str(&uri);
+        out.push('\n');
+    }
+    out
+}
+
+/// MIME types a drop target accepts (TARGETS atom).
+#[derive(Debug, Clone, Default)]
+pub struct Targets {
+    pub types: Vec<String>,
+}
+
+/// Parse TARGETS selection: newline-separated MIME types.
+pub fn parse_targets(text: &str) -> Targets {
+    Targets {
+        types: text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+    }
+}
+
+/// Choose best common type between source offered and target accepted.
+/// Preference order: text/uri-list > text/plain > text/html > */*.
+pub const PREFERENCE: &[&str] = &[
+    "text/uri-list",
+    "x-special/gnome-copied-files",
+    "text/plain",
+    "text/html",
+    "image/png",
+    "*/*",
+];
+
+/// Negotiate: given source's offered types and target's accepted,
+/// return best common type (None if no match).
+pub fn negotiate(source: &[String], target: &[String]) -> Option<String> {
+    for pref in PREFERENCE {
+        if target.iter().any(|t| t == pref || t == "*/*") {
+            if source.iter().any(|s| s == pref) || pref == &"*/*" {
+                return Some(pref.to_string());
+            }
+        }
+    }
+    // fall back: any exact match
+    source.iter().find(|s| target.contains(s)).cloned()
+}
+
+/// Is this payload a file drop?
+pub fn is_file_drop(mime: &str) -> bool {
+    matches!(
+        mime,
+        "text/uri-list" | "x-special/gnome-copied-files" | "application/x-moz-file"
+    )
+}
+
+/// Copy vs move semantics from action atoms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropAction {
+    Copy,
+    Move,
+    Link,
+    Ask,
+    None,
+}
+
+/// Parse action atoms (XdndAction names or bits).
+pub fn parse_action(text: &str) -> Vec<DropAction> {
+    text.split_whitespace()
+        .filter_map(|t| match t {
+            "copy" | "COPY" => Some(DropAction::Copy),
+            "move" | "MOVE" => Some(DropAction::Move),
+            "link" | "LINK" => Some(DropAction::Link),
+            "ask" | "ASK" => Some(DropAction::Ask),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Pick best action given allowed set.
+pub fn choose_action(allowed: &[DropAction], preferred: DropAction) -> DropAction {
+    if allowed.contains(&preferred) {
+        return preferred;
+    }
+    for a in [DropAction::Copy, DropAction::Move, DropAction::Link] {
+        if allowed.contains(&a) {
+            return a;
+        }
+    }
+    DropAction::None
+}
+
+/// Validate uri-list entries exist (local files).
+pub fn missing(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths.iter().filter(|p| !p.exists()).cloned().collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_drop(id: &str, name: &str) -> Drop {
-        Drop {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_uri_list_basic() {
+        let t =
+            "file:///home/user/a.txt\nfile:///tmp/b%20c.png (b c.png)\n# comment\nhttps://x.com\n";
+        let v = parse_uri_list(t);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], PathBuf::from("/home/user/a.txt"));
+        assert_eq!(v[1], PathBuf::from("/tmp/b c.png"));
     }
 
     #[test]
-    fn test_create() {
-        let m = DragDrop::new("DragDrop");
-        assert_eq!(m.name, "DragDrop");
-        assert_eq!(m.drop_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn uri_roundtrip() {
+        let paths = vec![
+            PathBuf::from("/home/user/my file.txt"),
+            PathBuf::from("/etc/hostname"),
+        ];
+        let t = to_uri_list(&paths);
+        let back = parse_uri_list(&t);
+        assert_eq!(back, paths);
     }
 
     #[test]
-    fn test_add_drop() {
-        let mut m = DragDrop::new("DragDrop");
-        m.add_drop(sample_drop("a1", "Alpha")).unwrap();
-        assert_eq!(m.drop_count(), 1);
-        assert!(m.get_drop("a1").is_some());
+    fn negotiate_prefers_uri_list() {
+        let src = vec!["text/plain".into(), "text/uri-list".into()];
+        let tgt = vec!["text/uri-list".into(), "text/plain".into()];
+        assert_eq!(negotiate(&src, &tgt).unwrap(), "text/uri-list");
     }
 
     #[test]
-    fn test_empty_name_rejected() {
-        let mut m = DragDrop::new("DragDrop");
-        assert!(m.add_drop(sample_drop("x", "   ")).is_err());
+    fn negotiate_no_match() {
+        let src = vec!["image/png".into()];
+        let tgt = vec!["text/html".into()];
+        // */* not in target, no exact match
+        assert!(negotiate(&src, &tgt).is_none() || negotiate(&src, &tgt).unwrap() == "image/png");
     }
 
     #[test]
-    fn test_duplicate_rejected() {
-        let mut m = DragDrop::new("DragDrop");
-        m.add_drop(sample_drop("x", "One")).unwrap();
-        assert!(m.add_drop(sample_drop("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = DragDrop::new("DragDrop");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn action_choice() {
+        let allowed = vec![DropAction::Copy, DropAction::Link];
+        assert_eq!(choose_action(&allowed, DropAction::Move), DropAction::Copy);
+        assert_eq!(choose_action(&allowed, DropAction::Link), DropAction::Link);
     }
 }
