@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-drag-drop — freedesktop drag-and-drop payload handling.
 //!
 //! Parses text/uri-list (file:// URIs), TARGETS selection atoms,
