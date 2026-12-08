@@ -96,10 +96,10 @@ pub const PREFERENCE: &[&str] = &[
 /// return best common type (None if no match).
 pub fn negotiate(source: &[String], target: &[String]) -> Option<String> {
     for pref in PREFERENCE {
-        if target.iter().any(|t| t == pref || t == "*/*") {
-            if source.iter().any(|s| s == pref) || pref == &"*/*" {
-                return Some(pref.to_string());
-            }
+        if target.iter().any(|t| t == pref || t == "*/*")
+            && (source.iter().any(|s| s == pref) || pref == &"*/*")
+        {
+            return Some(pref.to_string());
         }
     }
     // fall back: any exact match
