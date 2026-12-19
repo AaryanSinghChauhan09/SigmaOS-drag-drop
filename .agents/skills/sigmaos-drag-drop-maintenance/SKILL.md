@@ -1,6 +1,6 @@
 ---
 name: sigmaos-drag-drop-maintenance
-description: Maintain SigmaOS-drag-drop (system): drag drop
+description: "Maintain SigmaOS-drag-drop (system): drag drop"
 ---
 
 # SigmaOS-drag-drop Maintenance & Parity Skill
