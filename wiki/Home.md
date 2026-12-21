@@ -4,7 +4,7 @@ drag drop
 
 ## Overview
 
-`SigmaOS-drag-drop` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-drag-drop` — freedesktop drag-and-drop payload handling. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
