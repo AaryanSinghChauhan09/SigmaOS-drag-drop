@@ -7,7 +7,7 @@ description = "freedesktop drag-and-drop payload handling"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-drag-drop"]
 depends_on = []
 
 [maturity]
