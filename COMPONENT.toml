@@ -3,7 +3,7 @@ name = "SigmaOS-drag-drop"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "SigmaOS-drag-drop — Desktop component for SigmaOS."
+description = "freedesktop drag-and-drop payload handling"
 upstream = []
 
 [contract]
