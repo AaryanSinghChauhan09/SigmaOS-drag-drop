@@ -4,7 +4,7 @@ drag drop
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-drag-drop`
 - **Maturity:** Implemented
 - **Language:** rust
 
