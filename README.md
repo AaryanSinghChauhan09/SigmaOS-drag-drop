@@ -1,6 +1,6 @@
 # SigmaOS-drag-drop
 
-- **Description:** SigmaOS-drag-drop — Desktop component for SigmaOS.
+- **Description:** freedesktop drag-and-drop payload handling
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~289 non-empty LOC
 - **Tests:** `tests/` present

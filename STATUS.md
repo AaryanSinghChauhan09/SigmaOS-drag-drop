@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** drag drop
+- **Description:** freedesktop drag-and-drop payload handling
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-drag-drop` · Version `0.1.0` · Kind `desktop` · Category `Desktop`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
